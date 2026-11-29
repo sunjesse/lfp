@@ -1,0 +1,125 @@
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const N_BLOCKS: usize = 64;
+const N_SLOTS: usize = N_BLOCKS * 64;
+
+// first we implement the variation using a mutex.
+// perhaps it may be even better to lock each individual block rather
+// than the entire array. TODO: add a benchmark for that too.
+struct FreeList {
+    blocks: Mutex<[u64; N_BLOCKS]>,
+}
+
+impl FreeList {
+    pub fn new() -> Self {
+        Self {
+            blocks: Mutex::new([0_u64; N_BLOCKS]),
+        }
+    }
+
+    pub fn claim(&self) -> Option<usize> {
+        if let Ok(mut blocks) = self.blocks.lock() {
+            for (block_idx, block) in blocks.iter_mut().enumerate() {
+                if *block != u64::MAX {
+                    let i = block.trailing_ones() as usize;
+                    *block |= 1 << i;
+                    let slot: usize = block_idx * 64 + i;
+                    return Some(slot);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn free(&self, slot: usize) {
+        let i: usize = slot & 63;
+        let block_idx: usize = (slot / 64) as usize;
+
+        if let Ok(mut blocks) = self.blocks.lock() {
+            blocks[block_idx] &= !(1 << i);
+        }
+    }
+}
+
+//TODO: implement the lock free variant.
+struct FreeListLockFree {
+    blocks: [AtomicU64; N_BLOCKS],
+}
+
+impl FreeListLockFree {
+    pub fn new() -> Self {
+        Self {
+            blocks: [AtomicU64::new(); N_BLOCKS],
+        }
+    }
+
+    pub fn claim(&self) -> Option<usize> {
+        unimplemented!();
+    }
+
+    pub fn free(&self) {
+        unimplemented!();
+    }
+}
+
+fn main() {
+    let free_list = Arc::new(FreeList::new());
+    let running = Arc::new(AtomicBool::new(true));
+    let nthreads: usize = 8;
+    let duration = Duration::from_secs(5);
+
+    let start = Instant::now();
+
+    let threads: Vec<_> = (0..nthreads)
+        .map(|tid| {
+            let free_list = free_list.clone();
+            let running = running.clone();
+
+            thread::spawn(move || {
+                let mut slots: VecDeque<usize> = VecDeque::with_capacity(N_SLOTS / nthreads);
+                let mut ops: u64 = 0;
+
+                let mut rngs = (tid as u64 + 1).wrapping_mul(0x9E3779B97F4A7C15);
+
+                while running.load(Ordering::Relaxed) {
+                    for _ in 0..1024 {
+                        rngs ^= rngs << 13;
+                        rngs ^= rngs >> 7;
+                        rngs ^= rngs << 17;
+
+                        if (rngs & 1) == 0 && !slots.is_empty() {
+                            if let Some(slot) = slots.pop_front() {
+                                free_list.free(slot);
+                                ops += 1;
+                            }
+                        } else if let Some(slot) = free_list.claim() {
+                            slots.push_back(slot);
+                            ops += 1;
+                        }
+                    }
+                }
+
+                while let Some(slot) = slots.pop_front() {
+                    free_list.free(slot);
+                }
+
+                ops
+            })
+        })
+        .collect();
+
+    thread::sleep(duration);
+    running.store(false, Ordering::Relaxed);
+
+    let total_ops: u64 = threads.into_iter().map(|t| t.join().unwrap()).sum();
+    let elapsed = start.elapsed().as_secs_f64();
+
+    let ops_per_sec = total_ops as f64 / elapsed;
+    println!("total ops - {}", total_ops);
+    println!("elapsed - {:?} s", elapsed);
+    println!("throughput - {:?} million ops/sec", ops_per_sec / 1_000_000.0);
+}
