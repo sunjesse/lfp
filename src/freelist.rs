@@ -159,6 +159,7 @@ fn profile<T: FreeListTrait>(fl: Arc<T>) {
         ops_per_sec / 1_000_000.0
     );
 }
+
 fn main() {
     let mutex_backed = Arc::new(FreeList::new());
     let lock_free = Arc::new(FreeListLockFree::new());
@@ -168,3 +169,32 @@ fn main() {
     println!("[lock free stats]");
     profile(lock_free);
 }
+
+/*
+some interesting (?) results early on:
+in dev mode, with no optimizations, we see:
+
+[mutex backed stats]
+total ops - 5389981
+elapsed - 5.008142958 s
+throughput - 1.076243438975729 million ops/sec
+[lock free stats]
+total ops - 36549632
+elapsed - 5.006244834 s
+throughput - 7.300807933278159 million ops/sec
+
+however, in release mode with opt-level o3, we get:
+[mutex backed stats]
+total ops - 56713395
+elapsed - 5.001570417 s
+throughput - 11.339117571400175 million ops/sec
+[lock free stats]
+total ops - 47182016
+elapsed - 5.00576075 s
+throughput - 9.42554355998736 million ops/sec
+
+the mutex implementation's throughput is 11x, and becomes
+faster than the lock free.
+
+TODO: look into why! feels kinda unexpected maybe?
+*/

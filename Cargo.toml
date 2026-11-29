@@ -9,3 +9,6 @@ rand = "0.10.4"
 [[bin]]
 name = "fl"
 path = "src/freelist.rs"
+
+[profile.release]
+opt-level = 3
