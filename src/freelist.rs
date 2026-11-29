@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::ops::Deref;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -52,6 +54,29 @@ impl FreeListTrait for FreeList {
     }
 }
 
+// thread local offsets for which block to start
+// looping through. to prevent the "thundering herd" problem
+// of all threads storming on the first block and doing the CAS loop.
+
+static THREAD_OFFSET: AtomicUsize = AtomicUsize::new(0);
+
+std::thread_local! {
+    static START_OFFSET: Cell<usize> = Cell::new(
+        THREAD_OFFSET.fetch_add(1, Ordering::Relaxed)
+    );
+}
+
+#[repr(align(128))]
+struct AtomicU64Aligned(AtomicU64);
+
+impl Deref for AtomicU64Aligned {
+    type Target = AtomicU64;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 // the lock free variant of it
 struct FreeListLockFree {
     blocks: [AtomicU64; N_BLOCKS],
@@ -60,14 +85,22 @@ struct FreeListLockFree {
 impl FreeListLockFree {
     pub fn new() -> Self {
         Self {
-            blocks: std::array::from_fn(|_| AtomicU64::new(0)),
+            blocks: std::array::from_fn(
+                |_|
+                //AtomicU64Aligned(
+                    AtomicU64::new(0), //)
+            ),
         }
     }
 }
 
 impl FreeListTrait for FreeListLockFree {
     fn claim(&self) -> Option<usize> {
-        for (block_idx, ablock) in self.blocks.iter().enumerate() {
+        let start_offset = START_OFFSET.with(|x| x.get());
+
+        for offset in 0..N_BLOCKS {
+            let block_idx = (start_offset + offset) % N_BLOCKS;
+            let ablock = &self.blocks[block_idx];
             let mut block = ablock.load(Ordering::Relaxed);
             loop {
                 let i = block.trailing_ones() as usize;
@@ -84,6 +117,7 @@ impl FreeListTrait for FreeListLockFree {
                     Ordering::Relaxed,
                 ) {
                     Ok(_) => {
+                        START_OFFSET.with(|x| x.set(block_idx));
                         return Some(block_idx * 64 + i);
                     }
                     Err(seen) => block = seen,
@@ -96,7 +130,7 @@ impl FreeListTrait for FreeListLockFree {
     fn free(&self, slot: usize) {
         let i: usize = slot & 63;
         let block_idx: usize = (slot / 64) as usize;
-        self.blocks[block_idx].fetch_add(!(1 << i), Ordering::Release);
+        self.blocks[block_idx].fetch_and(!(1 << i), Ordering::Release);
     }
 }
 
@@ -197,4 +231,8 @@ the mutex implementation's throughput is 11x, and becomes
 faster than the lock free.
 
 TODO: look into why! feels kinda unexpected maybe?
+- this is due to all threads starting at block 0 in the claim.
+- each thread have it start on a different block.
+- with o3, it greatly optimizes whats within the mutex scope, compared to the unoptimized
+dev mode.
 */
