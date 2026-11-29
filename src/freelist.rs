@@ -7,6 +7,11 @@ use std::time::{Duration, Instant};
 const N_BLOCKS: usize = 64;
 const N_SLOTS: usize = N_BLOCKS * 64;
 
+pub trait FreeListTrait: Send + Sync + 'static {
+    fn claim(&self) -> Option<usize>;
+    fn free(&self, slot: usize);
+}
+
 // first we implement the variation using a mutex.
 // perhaps it may be even better to lock each individual block rather
 // than the entire array. TODO: add a benchmark for that too.
@@ -20,8 +25,10 @@ impl FreeList {
             blocks: Mutex::new([0_u64; N_BLOCKS]),
         }
     }
+}
 
-    pub fn claim(&self) -> Option<usize> {
+impl FreeListTrait for FreeList {
+    fn claim(&self) -> Option<usize> {
         if let Ok(mut blocks) = self.blocks.lock() {
             for (block_idx, block) in blocks.iter_mut().enumerate() {
                 if *block != u64::MAX {
@@ -35,7 +42,7 @@ impl FreeList {
         None
     }
 
-    pub fn free(&self, slot: usize) {
+    fn free(&self, slot: usize) {
         let i: usize = slot & 63;
         let block_idx: usize = (slot / 64) as usize;
 
@@ -45,7 +52,7 @@ impl FreeList {
     }
 }
 
-//TODO: implement the lock free variant.
+// the lock free variant of it
 struct FreeListLockFree {
     blocks: [AtomicU64; N_BLOCKS],
 }
@@ -53,21 +60,47 @@ struct FreeListLockFree {
 impl FreeListLockFree {
     pub fn new() -> Self {
         Self {
-            blocks: [AtomicU64::new(); N_BLOCKS],
+            blocks: std::array::from_fn(|_| AtomicU64::new(0)),
         }
-    }
-
-    pub fn claim(&self) -> Option<usize> {
-        unimplemented!();
-    }
-
-    pub fn free(&self) {
-        unimplemented!();
     }
 }
 
-fn main() {
-    let free_list = Arc::new(FreeList::new());
+impl FreeListTrait for FreeListLockFree {
+    fn claim(&self) -> Option<usize> {
+        for (block_idx, ablock) in self.blocks.iter().enumerate() {
+            let mut block = ablock.load(Ordering::Relaxed);
+            loop {
+                let i = block.trailing_ones() as usize;
+                if i >= 64 {
+                    break;
+                }
+
+                let new_block = (1 << i) | block;
+
+                match ablock.compare_exchange_weak(
+                    block,
+                    new_block,
+                    Ordering::Acquire, // synchronize with the thread that JUST released this block
+                    Ordering::Relaxed,
+                ) {
+                    Ok(_) => {
+                        return Some(block_idx * 64 + i);
+                    }
+                    Err(seen) => block = seen,
+                }
+            }
+        }
+        None
+    }
+
+    fn free(&self, slot: usize) {
+        let i: usize = slot & 63;
+        let block_idx: usize = (slot / 64) as usize;
+        self.blocks[block_idx].fetch_add(!(1 << i), Ordering::Release);
+    }
+}
+
+fn profile<T: FreeListTrait>(fl: Arc<T>) {
     let running = Arc::new(AtomicBool::new(true));
     let nthreads: usize = 8;
     let duration = Duration::from_secs(5);
@@ -76,7 +109,7 @@ fn main() {
 
     let threads: Vec<_> = (0..nthreads)
         .map(|tid| {
-            let free_list = free_list.clone();
+            let free_list = fl.clone();
             let running = running.clone();
 
             thread::spawn(move || {
@@ -121,5 +154,17 @@ fn main() {
     let ops_per_sec = total_ops as f64 / elapsed;
     println!("total ops - {}", total_ops);
     println!("elapsed - {:?} s", elapsed);
-    println!("throughput - {:?} million ops/sec", ops_per_sec / 1_000_000.0);
+    println!(
+        "throughput - {:?} million ops/sec",
+        ops_per_sec / 1_000_000.0
+    );
+}
+fn main() {
+    let mutex_backed = Arc::new(FreeList::new());
+    let lock_free = Arc::new(FreeListLockFree::new());
+
+    println!("[mutex backed stats]");
+    profile(mutex_backed);
+    println!("[lock free stats]");
+    profile(lock_free);
 }
