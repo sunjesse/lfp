@@ -231,4 +231,19 @@ TODO: look into why! feels kinda unexpected maybe?
 - each thread have it start on a different block.
 - with o3, it greatly optimizes whats within the mutex scope, compared to the unoptimized
 dev mode.
+
+
+November 30, 2026
+
+[mutex backed stats]
+total ops - 57658395
+elapsed - 5.004243667 s
+throughput - 11.521899978656656 million ops/sec
+[lock free stats]
+total ops - 51784370
+elapsed - 5.005384625 s
+throughput - 10.34573242211132 million ops/sec
+
+better results in lock free when the array of atomicU64 is cache aligned
+to 128 bytes.
 */
