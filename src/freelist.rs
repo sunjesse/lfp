@@ -67,9 +67,9 @@ std::thread_local! {
 }
 
 #[repr(align(128))]
-struct AtomicU64Aligned(AtomicU64);
+struct Aligned(AtomicU64);
 
-impl Deref for AtomicU64Aligned {
+impl Deref for Aligned {
     type Target = AtomicU64;
 
     fn deref(&self) -> &Self::Target {
@@ -79,17 +79,13 @@ impl Deref for AtomicU64Aligned {
 
 // the lock free variant of it
 struct FreeListLockFree {
-    blocks: [AtomicU64; N_BLOCKS],
+    blocks: [Aligned; N_BLOCKS],
 }
 
 impl FreeListLockFree {
     pub fn new() -> Self {
         Self {
-            blocks: std::array::from_fn(
-                |_|
-                //AtomicU64Aligned(
-                    AtomicU64::new(0), //)
-            ),
+            blocks: std::array::from_fn(|_| Aligned(AtomicU64::new(0))),
         }
     }
 }
