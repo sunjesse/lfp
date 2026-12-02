@@ -116,7 +116,10 @@ impl FreeListTrait for FreeListLockFree {
                         START_OFFSET.with(|x| x.set(block_idx));
                         return Some(block_idx * 64 + i);
                     }
-                    Err(seen) => block = seen,
+                    Err(seen) => {
+                        block = seen;
+                        std::hint::spin_loop();
+                    }
                 }
             }
         }
