@@ -204,7 +204,7 @@ fn main() {
 some interesting (?) results early on:
 in dev mode, with no optimizations, we see:
 
-[mutex backed stats]
+[mutex backed stats] N = 64
 total ops - 5389981
 elapsed - 5.008142958 s
 throughput - 1.076243438975729 million ops/sec
@@ -214,7 +214,7 @@ elapsed - 5.006244834 s
 throughput - 7.300807933278159 million ops/sec
 
 however, in release mode with opt-level o3, we get:
-[mutex backed stats]
+[mutex backed stats] N = 64
 total ops - 56713395
 elapsed - 5.001570417 s
 throughput - 11.339117571400175 million ops/sec
@@ -235,7 +235,7 @@ dev mode.
 
 November 30, 2026
 
-[mutex backed stats]
+[mutex backed stats] N = 64
 total ops - 57658395
 elapsed - 5.004243667 s
 throughput - 11.521899978656656 million ops/sec
