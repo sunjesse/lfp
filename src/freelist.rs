@@ -95,7 +95,7 @@ impl FreeListTrait for FreeListLockFree {
         let start_offset = START_OFFSET.with(|x| x.get());
 
         for offset in 0..N_BLOCKS {
-            let block_idx = (start_offset + offset) % N_BLOCKS;
+            let block_idx = (start_offset + offset) & (N_BLOCKS - 1);
             let ablock = &self.blocks[block_idx];
             let mut block = ablock.load(Ordering::Relaxed);
             loop {
